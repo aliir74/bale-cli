@@ -15,6 +15,7 @@ import sys
 import time
 
 import click
+from pydantic import ValidationError
 
 HOME = pathlib.Path(os.environ.get("BALE_HOME", pathlib.Path.home() / ".bale"))
 SESSION = HOME / "session.bale"
@@ -117,10 +118,12 @@ async def _resolve(client, target: str):
         return me.id, ChatType.PRIVATE
     if ":" in t:
         kind, _, raw = t.partition(":")
+        # Bots need ChatType.BOT: sending to one as u: fails with InvalidArgument.
         kinds = {"g": ChatType.GROUP, "group": ChatType.GROUP, "u": ChatType.PRIVATE,
-                 "user": ChatType.PRIVATE, "c": ChatType.CHANNEL, "channel": ChatType.CHANNEL}
+                 "user": ChatType.PRIVATE, "c": ChatType.CHANNEL, "channel": ChatType.CHANNEL,
+                 "b": ChatType.BOT, "bot": ChatType.BOT}
         if kind not in kinds:
-            raise click.ClickException(f"Unknown target kind '{kind}'. Use g:, u:, c: or me.")
+            raise click.ClickException(f"Unknown target kind '{kind}'. Use g:, u:, c:, b: or me.")
         return int(raw), kinds[kind]
     if t.lstrip("-").isdigit():
         entry = _load_cache().get(t)
@@ -156,6 +159,39 @@ async def _raw_call(client, call):
         return await client(call)
     finally:
         sess.decode_result = orig
+
+
+def _raw_text(content: dict) -> str:
+    """Text of a raw message content dict: plain text (15) or bot template (13)."""
+    if "15" in content:
+        return str(content["15"].get("1", ""))
+    if "13" in content:
+        inner = content["13"].get("1", {})
+        text = str(inner.get("15", {}).get("1", "")) if isinstance(inner, dict) else ""
+        labels = []
+        for key in ("5", "6"):
+            kb = content["13"].get(key, {})
+            rows = kb.get("1", []) if isinstance(kb, dict) else []
+            for row in rows if isinstance(rows, list) else [rows]:
+                btns = row.get("1", []) if isinstance(row, dict) else []
+                for b in btns if isinstance(btns, list) else [btns]:
+                    if isinstance(b, dict) and b.get("1"):
+                        labels.append(str(b["1"]))
+        return text + (f" [buttons: {' | '.join(labels)}]" if labels else "")
+    return "[non-text]"
+
+
+async def _raw_history(client, cid, ctype, limit):
+    from aiobale.enums import ListLoadMode
+    from aiobale.methods import LoadHistory
+
+    peer = client._resolve_peer(client._build_chat(cid, ctype))
+    raw = await _raw_call(client, LoadHistory(peer=peer, offset_date=-1,
+                                              load_mode=ListLoadMode.BACKWARD, limit=limit))
+    items = raw.get("1", [])
+    return [{"id": m.get("2"), "date": _ts(m.get("3", 0)), "sender_id": m.get("1"),
+             "text": _raw_text(m.get("4", {}))}
+            for m in (items if isinstance(items, list) else [items]) if isinstance(m, dict)]
 
 
 async def _raw_user_names(client, ids):
@@ -420,11 +456,15 @@ def messages_list(target, limit, as_json):
         c = _client()
         try:
             cid, ctype = await _resolve(c, target)
-            msgs = await c.load_history(cid, ctype, limit=limit)
+            try:
+                msgs = await c.load_history(cid, ctype, limit=limit)
+                rows = [{"id": m.message_id, "date": _ts(m.date), "sender_id": m.sender_id,
+                         "text": _content_summary(m.content)} for m in msgs]
+            except ValidationError:
+                # Bot messages with inline keyboards fail aiobale's models; decode raw.
+                rows = await _raw_history(c, cid, ctype, limit)
         finally:
             await c.session.close()
-        rows = [{"id": m.message_id, "date": _ts(m.date), "sender_id": m.sender_id,
-                 "text": _content_summary(m.content)} for m in msgs]
         rows.sort(key=lambda r: r["date"])
         _out(rows, as_json, lambda r: f"{r['date']}\t{r['sender_id']}\t#{r['id']}\t{r['text']}")
     _run(go())
