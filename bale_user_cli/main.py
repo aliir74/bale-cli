@@ -92,7 +92,8 @@ def _content_summary(content) -> str:
     doc = getattr(content, "document", None)
     if doc is not None:
         name = getattr(doc, "name", None) or "file"
-        cap = getattr(getattr(doc, "caption", None), "text", None)
+        c = getattr(doc, "caption", None)  # aiobale names the caption text `content`
+        cap = getattr(c, "content", None) or getattr(c, "text", None)
         return f"[{name}]" + (f" {cap}" if cap else "")
     d = content.model_dump(exclude_none=True) if hasattr(content, "model_dump") else {}
     return f"[{', '.join(d.keys()) or 'media'}]"
