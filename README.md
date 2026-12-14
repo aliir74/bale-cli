@@ -25,13 +25,14 @@ The session is stored in `~/.bale/session.bale` (mode 600). It grants full acces
 
 ## Use
 
-Targets: `me` (Saved Messages), `g:<id>` (group), `u:<id>` (user), `c:<id>` (channel), or a bare id seen in the last `chats list`.
+Targets: `me` (Saved Messages), `g:<id>` (group), `u:<id>` (user), `b:<id>` (bot), `c:<id>` (channel), or a bare id seen in the last `chats list`.
 
 ```sh
 bale chats list --limit 60            # recent dialogs, with titles and member counts
 bale chats list --groups
 bale chats search "family"
-bale messages list --chat g:123456 --limit 20
+bale messages list --chat g:123456 --limit 20   # #<id> column = message id
+bale messages download --chat g:123456 --message <id> --out ~/Downloads/   # photo, video or file
 bale send text  --to me "hello"
 bale send gif   --to g:123456 --caption "..." ./funny.gif
 bale send photo --to g:123456 ./pic.jpg

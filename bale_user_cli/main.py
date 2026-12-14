@@ -288,7 +288,7 @@ def _fmt_dialog(r):
 # ---------- CLI ----------
 
 @click.group()
-@click.version_option("0.3.0", prog_name="bale")
+@click.version_option("0.4.0", prog_name="bale")
 def cli():
     """Bale messenger CLI acting as your own user account (via aiobale)."""
 
@@ -445,7 +445,7 @@ def chats_read(target):
 
 @cli.group()
 def messages():
-    """Read message history."""
+    """Read message history and download attached files."""
 
 
 @messages.command("list")
@@ -460,7 +460,8 @@ def messages_list(target, limit, as_json):
             try:
                 msgs = await c.load_history(cid, ctype, limit=limit)
                 rows = [{"id": m.message_id, "date": _ts(m.date), "sender_id": m.sender_id,
-                         "text": _content_summary(m.content)} for m in msgs]
+                         "text": _content_summary(m.content),
+                         "file": _file_name(m.document) if m.document else None} for m in msgs]
             except ValidationError:
                 # Bot messages with inline keyboards fail aiobale's models; decode raw.
                 rows = await _raw_history(c, cid, ctype, limit)
@@ -468,6 +469,66 @@ def messages_list(target, limit, as_json):
             await c.session.close()
         rows.sort(key=lambda r: r["date"])
         _out(rows, as_json, lambda r: f"{r['date']}\t{r['sender_id']}\t#{r['id']}\t{r['text']}")
+    _run(go())
+
+
+def _file_name(doc) -> str:
+    name = getattr(doc, "name", None)
+    if isinstance(name, dict):
+        name = next((v for v in name.values() if isinstance(v, str)), None)
+    return name or f"bale-{doc.file_id}"
+
+
+def _download_path(out: pathlib.Path | None, doc, message_id: int) -> pathlib.Path:
+    """Where to save: OUT as a file path, OUT/<name> if OUT is a directory, else ./<name>."""
+    name = pathlib.Path(_file_name(doc)).name or f"bale-{message_id}"
+    if out is None:
+        return pathlib.Path.cwd() / name
+    if out.is_dir():
+        return out / name
+    return out
+
+
+@messages.command("download")
+@click.option("--chat", "target", required=True, help="me | g:<id> | u:<id> | b:<id> | <id>")
+@click.option("--message", "message_id", required=True, type=int,
+              help="Message id, the #<id> column of `messages list`.")
+@click.option("--out", type=click.Path(path_type=pathlib.Path), default=None,
+              help="File path or existing directory. Default: ./<file name>.")
+@click.option("--search", default=200, show_default=True,
+              help="How many recent messages to search for the id.")
+@click.option("--force", is_flag=True, help="Overwrite an existing file.")
+@click.option("--json", "as_json", is_flag=True)
+def messages_download(target, message_id, out, search, force, as_json):
+    """Download the photo, video or file attached to a message."""
+    async def go():
+        c = _client()
+        try:
+            cid, ctype = await _resolve(c, target)
+            try:
+                msgs = await c.load_history(cid, ctype, limit=search)
+            except ValidationError:
+                raise click.ClickException(
+                    "This chat's history fails aiobale's models, so its files cannot be fetched.")
+            msg = next((m for m in msgs if m.message_id == message_id), None)
+            if msg is None:
+                raise click.ClickException(
+                    f"Message {message_id} is not in the last {search} messages. Raise --search.")
+            doc = msg.document
+            if doc is None:
+                raise click.ClickException(
+                    f"Message {message_id} has no file ({_content_summary(msg.content)}).")
+            dest = _download_path(out, doc, message_id)
+            if dest.exists() and not force:
+                raise click.ClickException(f"{dest} exists. Pass --force to overwrite.")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            await c.download_file(doc.file_id, doc.access_hash, destination=dest)
+        finally:
+            await c.session.close()
+        mime = doc.mime_type if isinstance(doc.mime_type, str) else None
+        data = {"ok": True, "path": str(dest), "bytes": dest.stat().st_size,
+                "mime_type": mime, "message_id": message_id}
+        _out(data, as_json, lambda d: f"saved {d['path']} ({d['bytes']} bytes)")
     _run(go())
 
 
