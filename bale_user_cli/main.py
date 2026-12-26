@@ -179,7 +179,20 @@ def _raw_text(content: dict) -> str:
                     if isinstance(b, dict) and b.get("1"):
                         labels.append(str(b["1"]))
         return text + (f" [buttons: {' | '.join(labels)}]" if labels else "")
+    if "4" in content and isinstance(content["4"], dict):  # photo, video or file
+        cap = content["4"].get("8", {})
+        cap = cap.get("1") if isinstance(cap, dict) else None
+        return f"[{content['4'].get('4') or 'file'}]" + (f" {cap}" if isinstance(cap, str) else "")
     return "[non-text]"
+
+
+def _raw_message_text(m: dict) -> str:
+    """Text of a raw history message. A forward has an empty body (4) and carries
+    the original message in field 8, which aiobale's Message model drops."""
+    fwd = m.get("8")
+    if isinstance(fwd, dict) and isinstance(fwd.get("5"), dict):
+        return f"[forwarded] {_raw_text(fwd['5'])}"
+    return _raw_text(m.get("4", {}))
 
 
 async def _raw_history(client, cid, ctype, limit):
@@ -191,7 +204,7 @@ async def _raw_history(client, cid, ctype, limit):
                                               load_mode=ListLoadMode.BACKWARD, limit=limit))
     items = raw.get("1", [])
     return [{"id": m.get("2"), "date": _ts(m.get("3", 0)), "sender_id": m.get("1"),
-             "text": _raw_text(m.get("4", {}))}
+             "text": _raw_message_text(m)}
             for m in (items if isinstance(items, list) else [items]) if isinstance(m, dict)]
 
 
@@ -462,6 +475,11 @@ def messages_list(target, limit, as_json):
                 rows = [{"id": m.message_id, "date": _ts(m.date), "sender_id": m.sender_id,
                          "text": _content_summary(m.content),
                          "file": _file_name(m.document) if m.document else None} for m in msgs]
+                if any(r["text"] == "[empty]" for r in rows):
+                    raw = {r["id"]: r["text"] for r in await _raw_history(c, cid, ctype, limit)}
+                    for r in rows:
+                        if r["text"] == "[empty]" and raw.get(r["id"], "").startswith("[forwarded]"):
+                            r["text"] = raw[r["id"]]
             except ValidationError:
                 # Bot messages with inline keyboards fail aiobale's models; decode raw.
                 rows = await _raw_history(c, cid, ctype, limit)
