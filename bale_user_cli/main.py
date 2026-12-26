@@ -89,9 +89,14 @@ def _content_summary(content) -> str:
             v = getattr(v, "value", v)
             if isinstance(v, str) and v:
                 return v
+            if hasattr(v, "model_dump"):  # template: the text or file sits one level down
+                return _content_summary(v)
     doc = getattr(content, "document", None)
     if doc is not None:
-        name = getattr(doc, "name", None) or "file"
+        name = getattr(doc, "name", None)
+        if isinstance(name, dict):  # localized name
+            name = next((v for v in name.values() if isinstance(v, str)), None)
+        name = name or "file"
         c = getattr(doc, "caption", None)  # aiobale names the caption text `content`
         cap = getattr(c, "content", None) or getattr(c, "text", None)
         return f"[{name}]" + (f" {cap}" if cap else "")

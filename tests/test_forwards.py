@@ -36,9 +36,15 @@ class Forwards(unittest.TestCase):
     def test_reply_that_says_empty(self):
         self.check(msg({"15": {"1": "[empty]"}}, TEXT), "[empty]")
 
-    def test_raw_bot_file_and_localized_name(self):
-        bot = {"13": {"1": {"4": {"4": {"1": "report.pdf"}}}}}
-        self.assertEqual(_raw_message_text(msg({}, bot)), "[forwarded] [report.pdf]")
+    def test_forwarded_bot_text(self):
+        self.check(msg({"5": {}}, {"13": {"1": TEXT}}), "[forwarded] ready?")
+
+    def test_forwarded_bot_file(self):
+        self.check(msg({"5": {}}, {"13": {"1": FILE}}), "[forwarded] [a.jpg]")
+
+    def test_forwarded_localized_name(self):
+        named = {"4": {**FILE["4"], "4": {"1": "report.pdf"}}}
+        self.check(msg({"5": {}}, named), "[forwarded] [report.pdf]")
 
 
 if __name__ == "__main__":
