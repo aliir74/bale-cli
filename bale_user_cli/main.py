@@ -99,6 +99,16 @@ def _content_summary(content) -> str:
     return f"[{', '.join(d.keys()) or 'media'}]"
 
 
+def _message_text(m) -> str:
+    """Body of a message. A forward has an empty body and carries the original in
+    the same field a reply uses for its quote, so only an empty body means forward."""
+    text = _content_summary(m.content)
+    quote = getattr(m, "quoted_replied_to", None)
+    if quote is not None and (m.content is None or set(m.content.model_dump(exclude_none=True)) <= {"empty"}):
+        return f"[forwarded] {_content_summary(quote.content)}"
+    return text
+
+
 # ---------- target resolution ----------
 
 def _load_cache() -> dict:
@@ -168,7 +178,7 @@ def _raw_text(content: dict) -> str:
         return str(content["15"].get("1", ""))
     if "13" in content:
         inner = content["13"].get("1", {})
-        text = str(inner.get("15", {}).get("1", "")) if isinstance(inner, dict) else ""
+        text = _raw_text(inner) if isinstance(inner, dict) and ("15" in inner or "4" in inner) else ""
         labels = []
         for key in ("5", "6"):
             kb = content["13"].get(key, {})
@@ -182,17 +192,19 @@ def _raw_text(content: dict) -> str:
     if "4" in content and isinstance(content["4"], dict):  # photo, video or file
         cap = content["4"].get("8", {})
         cap = cap.get("1") if isinstance(cap, dict) else None
-        return f"[{content['4'].get('4') or 'file'}]" + (f" {cap}" if isinstance(cap, str) else "")
+        name = content["4"].get("4")
+        name = name.get("1") if isinstance(name, dict) else name  # localized name
+        return f"[{name or 'file'}]" + (f" {cap}" if isinstance(cap, str) else "")
     return "[non-text]"
 
 
 def _raw_message_text(m: dict) -> str:
-    """Text of a raw history message. A forward has an empty body (4) and carries
-    the original message in field 8, which aiobale's Message model drops."""
-    fwd = m.get("8")
-    if isinstance(fwd, dict) and isinstance(fwd.get("5"), dict):
-        return f"[forwarded] {_raw_text(fwd['5'])}"
-    return _raw_text(m.get("4", {}))
+    """Raw-history twin of _message_text: body in field 4 (key 5 marks it empty),
+    quote or forwarded original in field 8."""
+    body, quote = m.get("4", {}), m.get("8")
+    if not set(body) - {"5"} and isinstance(quote, dict) and isinstance(quote.get("5"), dict):
+        return f"[forwarded] {_raw_text(quote['5'])}"
+    return _raw_text(body)
 
 
 async def _raw_history(client, cid, ctype, limit):
@@ -473,13 +485,8 @@ def messages_list(target, limit, as_json):
             try:
                 msgs = await c.load_history(cid, ctype, limit=limit)
                 rows = [{"id": m.message_id, "date": _ts(m.date), "sender_id": m.sender_id,
-                         "text": _content_summary(m.content),
+                         "text": _message_text(m),
                          "file": _file_name(m.document) if m.document else None} for m in msgs]
-                if any(r["text"] == "[empty]" for r in rows):
-                    raw = {r["id"]: r["text"] for r in await _raw_history(c, cid, ctype, limit)}
-                    for r in rows:
-                        if r["text"] == "[empty]" and raw.get(r["id"], "").startswith("[forwarded]"):
-                            r["text"] = raw[r["id"]]
             except ValidationError:
                 # Bot messages with inline keyboards fail aiobale's models; decode raw.
                 rows = await _raw_history(c, cid, ctype, limit)
