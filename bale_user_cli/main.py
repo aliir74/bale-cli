@@ -89,14 +89,29 @@ def _content_summary(content) -> str:
             v = getattr(v, "value", v)
             if isinstance(v, str) and v:
                 return v
+            if hasattr(v, "model_dump"):  # template: the text or file sits one level down
+                return _content_summary(v)
     doc = getattr(content, "document", None)
     if doc is not None:
-        name = getattr(doc, "name", None) or "file"
+        name = getattr(doc, "name", None)
+        if isinstance(name, dict):  # localized name
+            name = next((v for v in name.values() if isinstance(v, str)), None)
+        name = name or "file"
         c = getattr(doc, "caption", None)  # aiobale names the caption text `content`
         cap = getattr(c, "content", None) or getattr(c, "text", None)
         return f"[{name}]" + (f" {cap}" if cap else "")
     d = content.model_dump(exclude_none=True) if hasattr(content, "model_dump") else {}
     return f"[{', '.join(d.keys()) or 'media'}]"
+
+
+def _message_text(m) -> str:
+    """Body of a message. A forward has an empty body and carries the original in
+    the same field a reply uses for its quote, so only an empty body means forward."""
+    text = _content_summary(m.content)
+    quote = getattr(m, "quoted_replied_to", None)
+    if quote is not None and (m.content is None or set(m.content.model_dump(exclude_none=True)) <= {"empty"}):
+        return f"[forwarded] {_content_summary(quote.content)}"
+    return text
 
 
 # ---------- target resolution ----------
@@ -168,7 +183,7 @@ def _raw_text(content: dict) -> str:
         return str(content["15"].get("1", ""))
     if "13" in content:
         inner = content["13"].get("1", {})
-        text = str(inner.get("15", {}).get("1", "")) if isinstance(inner, dict) else ""
+        text = _raw_text(inner) if isinstance(inner, dict) and ("15" in inner or "4" in inner) else ""
         labels = []
         for key in ("5", "6"):
             kb = content["13"].get(key, {})
@@ -179,7 +194,22 @@ def _raw_text(content: dict) -> str:
                     if isinstance(b, dict) and b.get("1"):
                         labels.append(str(b["1"]))
         return text + (f" [buttons: {' | '.join(labels)}]" if labels else "")
+    if "4" in content and isinstance(content["4"], dict):  # photo, video or file
+        cap = content["4"].get("8", {})
+        cap = cap.get("1") if isinstance(cap, dict) else None
+        name = content["4"].get("4")
+        name = name.get("1") if isinstance(name, dict) else name  # localized name
+        return f"[{name or 'file'}]" + (f" {cap}" if isinstance(cap, str) else "")
     return "[non-text]"
+
+
+def _raw_message_text(m: dict) -> str:
+    """Raw-history twin of _message_text: body in field 4 (key 5 marks it empty),
+    quote or forwarded original in field 8."""
+    body, quote = m.get("4", {}), m.get("8")
+    if not set(body) - {"5"} and isinstance(quote, dict) and isinstance(quote.get("5"), dict):
+        return f"[forwarded] {_raw_text(quote['5'])}"
+    return _raw_text(body)
 
 
 async def _raw_history(client, cid, ctype, limit):
@@ -191,7 +221,7 @@ async def _raw_history(client, cid, ctype, limit):
                                               load_mode=ListLoadMode.BACKWARD, limit=limit))
     items = raw.get("1", [])
     return [{"id": m.get("2"), "date": _ts(m.get("3", 0)), "sender_id": m.get("1"),
-             "text": _raw_text(m.get("4", {}))}
+             "text": _raw_message_text(m)}
             for m in (items if isinstance(items, list) else [items]) if isinstance(m, dict)]
 
 
@@ -460,7 +490,7 @@ def messages_list(target, limit, as_json):
             try:
                 msgs = await c.load_history(cid, ctype, limit=limit)
                 rows = [{"id": m.message_id, "date": _ts(m.date), "sender_id": m.sender_id,
-                         "text": _content_summary(m.content),
+                         "text": _message_text(m),
                          "file": _file_name(m.document) if m.document else None} for m in msgs]
             except ValidationError:
                 # Bot messages with inline keyboards fail aiobale's models; decode raw.
