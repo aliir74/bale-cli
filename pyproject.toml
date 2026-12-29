@@ -26,3 +26,11 @@ dev = [
     "ruff>=0.17.8",
     "ty>=1.5.0",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = [
+    "error",
+    # aiobale's models still use this Pydantic option.
+    "ignore:`json_encoders` is deprecated:DeprecationWarning",
+]
