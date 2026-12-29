@@ -4,6 +4,7 @@ Session lives in ~/.bale/session.bale (chmod 600). Targets are given as
 `me` (Saved Messages), `g:<id>` (group), `u:<id>` (user), or a bare id that
 is resolved from the dialog cache written by `bale chats list`.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -38,7 +39,11 @@ def _patch_http_timeout() -> None:
     orig = AiohttpSession._create_client_session
 
     def patched(self, timeout=None):
-        return orig(self, timeout or aiohttp.ClientTimeout(total=None, sock_connect=60, sock_read=900))
+        return orig(
+            self,
+            timeout
+            or aiohttp.ClientTimeout(total=None, sock_connect=60, sock_read=900),
+        )
 
     AiohttpSession._create_client_session = patched
     AiohttpSession._bale_cli_patched = True
@@ -51,8 +56,12 @@ def _client(require_auth: bool = True):
 
     _ensure_home()
     if require_auth and not SESSION.exists():
-        raise click.ClickException("Not logged in. Run: bale auth send-code --phone <number>")
-    c = Client(session_file=str(SESSION) if SESSION.exists() or not require_auth else None)
+        raise click.ClickException(
+            "Not logged in. Run: bale auth send-code --phone <number>"
+        )
+    c = Client(
+        session_file=str(SESSION) if SESSION.exists() or not require_auth else None
+    )
     return c
 
 
@@ -89,7 +98,9 @@ def _content_summary(content) -> str:
             v = getattr(v, "value", v)
             if isinstance(v, str) and v:
                 return v
-            if hasattr(v, "model_dump"):  # template: the text or file sits one level down
+            if hasattr(
+                v, "model_dump"
+            ):  # template: the text or file sits one level down
                 return _content_summary(v)
     doc = getattr(content, "document", None)
     if doc is not None:
@@ -109,12 +120,15 @@ def _message_text(m) -> str:
     the same field a reply uses for its quote, so only an empty body means forward."""
     text = _content_summary(m.content)
     quote = getattr(m, "quoted_replied_to", None)
-    if quote is not None and (m.content is None or set(m.content.model_dump(exclude_none=True)) <= {"empty"}):
+    if quote is not None and (
+        m.content is None or set(m.content.model_dump(exclude_none=True)) <= {"empty"}
+    ):
         return f"[forwarded] {_content_summary(quote.content)}"
     return text
 
 
 # ---------- target resolution ----------
+
 
 def _load_cache() -> dict:
     try:
@@ -135,27 +149,39 @@ async def _resolve(client, target: str):
     if ":" in t:
         kind, _, raw = t.partition(":")
         # Bots need ChatType.BOT: sending to one as u: fails with InvalidArgument.
-        kinds = {"g": ChatType.GROUP, "group": ChatType.GROUP, "u": ChatType.PRIVATE,
-                 "user": ChatType.PRIVATE, "c": ChatType.CHANNEL, "channel": ChatType.CHANNEL,
-                 "b": ChatType.BOT, "bot": ChatType.BOT}
+        kinds = {
+            "g": ChatType.GROUP,
+            "group": ChatType.GROUP,
+            "u": ChatType.PRIVATE,
+            "user": ChatType.PRIVATE,
+            "c": ChatType.CHANNEL,
+            "channel": ChatType.CHANNEL,
+            "b": ChatType.BOT,
+            "bot": ChatType.BOT,
+        }
         if kind not in kinds:
-            raise click.ClickException(f"Unknown target kind '{kind}'. Use g:, u:, c:, b: or me.")
+            raise click.ClickException(
+                f"Unknown target kind '{kind}'. Use g:, u:, c:, b: or me."
+            )
         return int(raw), kinds[kind]
     if t.lstrip("-").isdigit():
         entry = _load_cache().get(t)
         if not entry:
             raise click.ClickException(
-                f"Id {t} not in dialog cache. Run `bale chats list` or use g:{t} / u:{t}.")
+                f"Id {t} not in dialog cache. Run `bale chats list` or use g:{t} / u:{t}."
+            )
         return int(t), ChatType(entry["type"])
     raise click.ClickException(f"Bad target '{target}'.")
 
 
 # ---------- dialogs ----------
 
+
 class _D:  # minimal dialog record; aiobale's PeerData rejects some live dialogs
     def __init__(self, raw):
         from aiobale.types import Peer
         from aiobale.types import PeerData
+
         self.peer = Peer.model_validate(raw["1"])
         self.unread_count = raw.get("2", 0) if isinstance(raw.get("2"), int) else 0
         self.date = raw.get("6") if isinstance(raw.get("6"), int) else raw.get("3")
@@ -183,7 +209,11 @@ def _raw_text(content: dict) -> str:
         return str(content["15"].get("1", ""))
     if "13" in content:
         inner = content["13"].get("1", {})
-        text = _raw_text(inner) if isinstance(inner, dict) and ("15" in inner or "4" in inner) else ""
+        text = (
+            _raw_text(inner)
+            if isinstance(inner, dict) and ("15" in inner or "4" in inner)
+            else ""
+        )
         labels = []
         for key in ("5", "6"):
             kb = content["13"].get(key, {})
@@ -207,7 +237,11 @@ def _raw_message_text(m: dict) -> str:
     """Raw-history twin of _message_text: body in field 4 (key 5 marks it empty),
     quote or forwarded original in field 8."""
     body, quote = m.get("4", {}), m.get("8")
-    if not set(body) - {"5"} and isinstance(quote, dict) and isinstance(quote.get("5"), dict):
+    if (
+        not set(body) - {"5"}
+        and isinstance(quote, dict)
+        and isinstance(quote.get("5"), dict)
+    ):
         return f"[forwarded] {_raw_text(quote['5'])}"
     return _raw_text(body)
 
@@ -217,12 +251,23 @@ async def _raw_history(client, cid, ctype, limit):
     from aiobale.methods import LoadHistory
 
     peer = client._resolve_peer(client._build_chat(cid, ctype))
-    raw = await _raw_call(client, LoadHistory(peer=peer, offset_date=-1,
-                                              load_mode=ListLoadMode.BACKWARD, limit=limit))
+    raw = await _raw_call(
+        client,
+        LoadHistory(
+            peer=peer, offset_date=-1, load_mode=ListLoadMode.BACKWARD, limit=limit
+        ),
+    )
     items = raw.get("1", [])
-    return [{"id": m.get("2"), "date": _ts(m.get("3", 0)), "sender_id": m.get("1"),
-             "text": _raw_message_text(m)}
-            for m in (items if isinstance(items, list) else [items]) if isinstance(m, dict)]
+    return [
+        {
+            "id": m.get("2"),
+            "date": _ts(m.get("3", 0)),
+            "sender_id": m.get("1"),
+            "text": _raw_message_text(m),
+        }
+        for m in (items if isinstance(items, list) else [items])
+        if isinstance(m, dict)
+    ]
 
 
 async def _raw_user_names(client, ids):
@@ -232,7 +277,7 @@ async def _raw_user_names(client, ids):
 
     names = {}
     for i in range(0, len(ids), 50):
-        peers = [InfoPeer(id=x, type=ChatType.PRIVATE) for x in ids[i:i + 50]]
+        peers = [InfoPeer(id=x, type=ChatType.PRIVATE) for x in ids[i : i + 50]]
         raw = await _raw_call(client, LoadUsers(peers=peers))
         items = raw.get("1", [])
         for u in items if isinstance(items, list) else [items]:
@@ -251,7 +296,9 @@ async def _raw_dialogs(client, limit: int):
     orig = sess.decode_result
     sess.decode_result = lambda result, method: result
     try:
-        raw = await client(LoadDialogs(offset_date=-1, limit=limit, exclude_pinned=False))
+        raw = await client(
+            LoadDialogs(offset_date=-1, limit=limit, exclude_pinned=False)
+        )
     finally:
         sess.decode_result = orig
     items = raw.get("3", [])
@@ -283,7 +330,11 @@ async def _dialogs(client, limit: int):
     for d in dialogs:
         pid, ptype = d.peer.id, int(d.peer.type)
         title, members = names.get(pid), None
-        if ptype in (int(ChatType.GROUP), int(ChatType.CHANNEL), int(ChatType.SUPER_GROUP)):
+        if ptype in (
+            int(ChatType.GROUP),
+            int(ChatType.CHANNEL),
+            int(ChatType.SUPER_GROUP),
+        ):
             try:
                 g = await client.get_full_group(pid)
                 title, members = g.title, g.members_count
@@ -291,16 +342,20 @@ async def _dialogs(client, limit: int):
                 title = f"<group {pid}: {e}>"
         if pid == me_id and ptype == int(ChatType.PRIVATE):
             title = "Saved Messages (me)"
-        rows.append({
-            "id": pid,
-            "type": ptype,
-            "type_name": ChatType(ptype).name.lower() if ptype in [x.value for x in ChatType] else str(ptype),
-            "title": title or str(pid),
-            "members": members,
-            "unread": d.unread_count,
-            "last_date": _ts(d.date),
-            "last": " ".join(_content_summary(d.content).split())[:80],
-        })
+        rows.append(
+            {
+                "id": pid,
+                "type": ptype,
+                "type_name": ChatType(ptype).name.lower()
+                if ptype in [x.value for x in ChatType]
+                else str(ptype),
+                "title": title or str(pid),
+                "members": members,
+                "unread": d.unread_count,
+                "last_date": _ts(d.date),
+                "last": " ".join(_content_summary(d.content).split())[:80],
+            }
+        )
     _ensure_home()
     cache = _load_cache()
     for r in rows:
@@ -317,6 +372,7 @@ def _fmt_dialog(r):
 
 # ---------- CLI ----------
 
+
 @click.group()
 @click.version_option("0.4.0", prog_name="bale")
 def cli():
@@ -329,7 +385,9 @@ def auth():
 
 
 @auth.command("send-code")
-@click.option("--phone", required=True, help="Phone number, e.g. 98912xxxxxxx or 0912xxxxxxx.")
+@click.option(
+    "--phone", required=True, help="Phone number, e.g. 98912xxxxxxx or 0912xxxxxxx."
+)
 def auth_send_code(phone):
     """Step 1: ask Bale to send a login code."""
     from aiobale.enums import AuthErrors
@@ -345,7 +403,9 @@ def auth_send_code(phone):
             await c.session.close()
         if isinstance(resp, AuthErrors):
             raise click.ClickException(f"Bale refused: {resp.name}")
-        PENDING.write_text(json.dumps({"phone": num, "hash": resp.transaction_hash, "at": time.time()}))
+        PENDING.write_text(
+            json.dumps({"phone": num, "hash": resp.transaction_hash, "at": time.time()})
+        )
         os.chmod(PENDING, 0o600)
         click.echo(f"Code sent to {num}. Next: bale auth verify --code <code>")
 
@@ -354,8 +414,12 @@ def auth_send_code(phone):
 
 @auth.command("verify")
 @click.option("--code", required=True)
-@click.option("--password-env", default="BALE_2FA_PASSWORD", show_default=True,
-              help="Env var holding the two-step password, if the account has one.")
+@click.option(
+    "--password-env",
+    default="BALE_2FA_PASSWORD",
+    show_default=True,
+    help="Env var holding the two-step password, if the account has one.",
+)
 def auth_verify(code, password_env):
     """Step 2: submit the code (and 2FA password from env if needed)."""
     from aiobale.enums import AuthErrors
@@ -366,6 +430,7 @@ def auth_verify(code, password_env):
 
     async def go():
         from aiobale import Client
+
         c = Client(session_file=str(SESSION))
         try:
             res = await c.validate_code(code.strip(), pending["hash"])
@@ -373,7 +438,8 @@ def auth_verify(code, password_env):
                 pw = os.environ.get(password_env)
                 if not pw:
                     raise click.ClickException(
-                        f"Two-step password needed. Set {password_env} and rerun verify with the same code.")
+                        f"Two-step password needed. Set {password_env} and rerun verify with the same code."
+                    )
                 res = await c.validate_password(pw, pending["hash"])
             if isinstance(res, AuthErrors):
                 raise click.ClickException(f"Login failed: {res.name}")
@@ -390,25 +456,33 @@ def auth_verify(code, password_env):
 @click.option("--json", "as_json", is_flag=True)
 def auth_status(as_json):
     """Show the logged-in account (live call)."""
+
     async def go():
         c = _client()
         try:
             me = await c.get_me()
         finally:
             await c.session.close()
-        u = me.model_dump(exclude_none=True, mode="json") if hasattr(me, "model_dump") else str(me)
+        u = (
+            me.model_dump(exclude_none=True, mode="json")
+            if hasattr(me, "model_dump")
+            else str(me)
+        )
         data = {"id": c.id, "user": u}
         _out(data, as_json, lambda d: f"Logged in as id={d['id']}")
+
     _run(go())
 
 
 @auth.command("logout")
 def auth_logout():
     """Sign out this device and delete the local session."""
+
     async def go():
         c = _client()
         await c.sign_out(delete_session=True)
         click.echo("Signed out.")
+
     _run(go())
 
 
@@ -438,6 +512,7 @@ def chats_list(limit, groups, as_json):
         if groups:
             rows = [r for r in rows if r["type"] != 1]
         _out(rows, as_json, _fmt_dialog)
+
     _run(go())
 
 
@@ -447,6 +522,7 @@ def chats_list(limit, groups, as_json):
 @click.option("--json", "as_json", is_flag=True)
 def chats_search(query, limit, as_json):
     """Find dialogs whose title contains QUERY."""
+
     async def go():
         c = _client()
         try:
@@ -454,7 +530,12 @@ def chats_search(query, limit, as_json):
         finally:
             await c.session.close()
         q = query.casefold()
-        _out([r for r in rows if q in (r["title"] or "").casefold()], as_json, _fmt_dialog)
+        _out(
+            [r for r in rows if q in (r["title"] or "").casefold()],
+            as_json,
+            _fmt_dialog,
+        )
+
     _run(go())
 
 
@@ -462,6 +543,7 @@ def chats_search(query, limit, as_json):
 @click.option("--chat", "target", required=True, help="me | g:<id> | u:<id> | <id>")
 def chats_read(target):
     """Mark a chat as read (seen)."""
+
     async def go():
         c = _client()
         try:
@@ -470,6 +552,7 @@ def chats_read(target):
         finally:
             await c.session.close()
         click.echo(f"Marked {target} as read.")
+
     _run(go())
 
 
@@ -489,16 +572,28 @@ def messages_list(target, limit, as_json):
             cid, ctype = await _resolve(c, target)
             try:
                 msgs = await c.load_history(cid, ctype, limit=limit)
-                rows = [{"id": m.message_id, "date": _ts(m.date), "sender_id": m.sender_id,
-                         "text": _message_text(m),
-                         "file": _file_name(m.document) if m.document else None} for m in msgs]
+                rows = [
+                    {
+                        "id": m.message_id,
+                        "date": _ts(m.date),
+                        "sender_id": m.sender_id,
+                        "text": _message_text(m),
+                        "file": _file_name(m.document) if m.document else None,
+                    }
+                    for m in msgs
+                ]
             except ValidationError:
                 # Bot messages with inline keyboards fail aiobale's models; decode raw.
                 rows = await _raw_history(c, cid, ctype, limit)
         finally:
             await c.session.close()
         rows.sort(key=lambda r: r["date"])
-        _out(rows, as_json, lambda r: f"{r['date']}\t{r['sender_id']}\t#{r['id']}\t{r['text']}")
+        _out(
+            rows,
+            as_json,
+            lambda r: f"{r['date']}\t{r['sender_id']}\t#{r['id']}\t{r['text']}",
+        )
+
     _run(go())
 
 
@@ -520,17 +615,33 @@ def _download_path(out: pathlib.Path | None, doc, message_id: int) -> pathlib.Pa
 
 
 @messages.command("download")
-@click.option("--chat", "target", required=True, help="me | g:<id> | u:<id> | b:<id> | <id>")
-@click.option("--message", "message_id", required=True, type=int,
-              help="Message id, the #<id> column of `messages list`.")
-@click.option("--out", type=click.Path(path_type=pathlib.Path), default=None,
-              help="File path or existing directory. Default: ./<file name>.")
-@click.option("--search", default=200, show_default=True,
-              help="How many recent messages to search for the id.")
+@click.option(
+    "--chat", "target", required=True, help="me | g:<id> | u:<id> | b:<id> | <id>"
+)
+@click.option(
+    "--message",
+    "message_id",
+    required=True,
+    type=int,
+    help="Message id, the #<id> column of `messages list`.",
+)
+@click.option(
+    "--out",
+    type=click.Path(path_type=pathlib.Path),
+    default=None,
+    help="File path or existing directory. Default: ./<file name>.",
+)
+@click.option(
+    "--search",
+    default=200,
+    show_default=True,
+    help="How many recent messages to search for the id.",
+)
 @click.option("--force", is_flag=True, help="Overwrite an existing file.")
 @click.option("--json", "as_json", is_flag=True)
 def messages_download(target, message_id, out, search, force, as_json):
     """Download the photo, video or file attached to a message."""
+
     async def go():
         c = _client()
         try:
@@ -539,15 +650,18 @@ def messages_download(target, message_id, out, search, force, as_json):
                 msgs = await c.load_history(cid, ctype, limit=search)
             except ValidationError:
                 raise click.ClickException(
-                    "This chat's history fails aiobale's models, so its files cannot be fetched.")
+                    "This chat's history fails aiobale's models, so its files cannot be fetched."
+                )
             msg = next((m for m in msgs if m.message_id == message_id), None)
             if msg is None:
                 raise click.ClickException(
-                    f"Message {message_id} is not in the last {search} messages. Raise --search.")
+                    f"Message {message_id} is not in the last {search} messages. Raise --search."
+                )
             doc = msg.document
             if doc is None:
                 raise click.ClickException(
-                    f"Message {message_id} has no file ({_content_summary(msg.content)}).")
+                    f"Message {message_id} has no file ({_content_summary(msg.content)})."
+                )
             dest = _download_path(out, doc, message_id)
             if dest.exists() and not force:
                 raise click.ClickException(f"{dest} exists. Pass --force to overwrite.")
@@ -556,9 +670,15 @@ def messages_download(target, message_id, out, search, force, as_json):
         finally:
             await c.session.close()
         mime = doc.mime_type if isinstance(doc.mime_type, str) else None
-        data = {"ok": True, "path": str(dest), "bytes": dest.stat().st_size,
-                "mime_type": mime, "message_id": message_id}
+        data = {
+            "ok": True,
+            "path": str(dest),
+            "bytes": dest.stat().st_size,
+            "mime_type": mime,
+            "message_id": message_id,
+        }
         _out(data, as_json, lambda d: f"saved {d['path']} ({d['bytes']} bytes)")
+
     _run(go())
 
 
@@ -568,9 +688,16 @@ def send():
 
 
 def _sent(msg, as_json):
-    data = {"ok": True, "message_id": getattr(msg, "message_id", None),
-            "chat_id": getattr(getattr(msg, "chat", None), "id", None)}
-    _out(data, as_json, lambda d: f"sent message_id={d['message_id']} chat={d['chat_id']}")
+    data = {
+        "ok": True,
+        "message_id": getattr(msg, "message_id", None),
+        "chat_id": getattr(getattr(msg, "chat", None), "id", None),
+    }
+    _out(
+        data,
+        as_json,
+        lambda d: f"sent message_id={d['message_id']} chat={d['chat_id']}",
+    )
 
 
 @send.command("text")
@@ -586,6 +713,7 @@ def send_text(target, as_json, text):
         finally:
             await c.session.close()
         _sent(msg, as_json)
+
     _run(go())
 
 
@@ -622,16 +750,38 @@ def _thumb_and_size(path: pathlib.Path):
 def _video_meta(path: pathlib.Path):
     """Return (thumb_bytes|None, w, h, duration_ms|None) for a video via ffprobe/ffmpeg."""
     import json as _json, shutil, subprocess, tempfile
+
     w, h, dur = 1000, 1000, None
     if shutil.which("ffprobe"):
         try:
-            r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
-                                "-show_entries", "stream=width,height:stream_side_data=rotation:format=duration",
-                                "-of", "json", str(path)], capture_output=True, text=True, check=True)
+            r = subprocess.run(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-show_entries",
+                    "stream=width,height:stream_side_data=rotation:format=duration",
+                    "-of",
+                    "json",
+                    str(path),
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
             d = _json.loads(r.stdout)
             st = (d.get("streams") or [{}])[0]
             w, h = st.get("width", w), st.get("height", h)
-            rot = next((abs(int(sd.get("rotation", 0))) for sd in st.get("side_data_list", []) if "rotation" in sd), 0)
+            rot = next(
+                (
+                    abs(int(sd.get("rotation", 0)))
+                    for sd in st.get("side_data_list", [])
+                    if "rotation" in sd
+                ),
+                0,
+            )
             if rot in (90, 270):
                 w, h = h, w
             if d.get("format", {}).get("duration"):
@@ -642,8 +792,22 @@ def _video_meta(path: pathlib.Path):
     if shutil.which("ffmpeg"):
         with tempfile.TemporaryDirectory() as td:
             frame = pathlib.Path(td) / "f.jpg"
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1", "-i", str(path),
-                            "-frames:v", "1", str(frame)], capture_output=True)
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-y",
+                    "-ss",
+                    "1",
+                    "-i",
+                    str(path),
+                    "-frames:v",
+                    "1",
+                    str(frame),
+                ],
+                capture_output=True,
+            )
             if frame.exists():
                 thumb = _thumb_and_size(frame)[0]
     return thumb, w, h, dur
@@ -653,7 +817,9 @@ def _media_cmd(kind: str):
     @click.option("--to", "target", required=True, help="me | g:<id> | u:<id> | <id>")
     @click.option("--caption", default=None)
     @click.option("--json", "as_json", is_flag=True)
-    @click.argument("path", type=click.Path(exists=True, dir_okay=False, path_type=pathlib.Path))
+    @click.argument(
+        "path", type=click.Path(exists=True, dir_okay=False, path_type=pathlib.Path)
+    )
     def cmd(target, caption, as_json, path):
         from aiobale.types import FileInput
 
@@ -666,13 +832,24 @@ def _media_cmd(kind: str):
                     msg = await c.send_document(f, cid, ctype, caption=caption)
                 elif kind == "video":
                     thumb, w, h, dur = _video_meta(path)
-                    msg = await c.send_video(f, cid, ctype, caption=caption, cover_width=w,
-                                             cover_height=h, duration=dur,
-                                             cover_thumb=FileInput(thumb) if thumb else None)
+                    msg = await c.send_video(
+                        f,
+                        cid,
+                        ctype,
+                        caption=caption,
+                        cover_width=w,
+                        cover_height=h,
+                        duration=dur,
+                        cover_thumb=FileInput(thumb) if thumb else None,
+                    )
                 else:
                     thumb, w, h, dur = _thumb_and_size(path)
-                    kw = dict(caption=caption, cover_width=w, cover_height=h,
-                              cover_thumb=FileInput(thumb) if thumb else None)
+                    kw = dict(
+                        caption=caption,
+                        cover_width=w,
+                        cover_height=h,
+                        cover_thumb=FileInput(thumb) if thumb else None,
+                    )
                     if kind == "photo":
                         msg = await c.send_photo(f, cid, ctype, **kw)
                     else:
@@ -680,10 +857,15 @@ def _media_cmd(kind: str):
             finally:
                 await c.session.close()
             _sent(msg, as_json)
+
         _run(go())
-    cmd.__doc__ = {"photo": "Send an image.", "gif": "Send a GIF/animation (plays inline).",
-                   "file": "Send any file as a document.",
-                   "video": "Send a video (plays inline, with thumbnail and duration)."}[kind]
+
+    cmd.__doc__ = {
+        "photo": "Send an image.",
+        "gif": "Send a GIF/animation (plays inline).",
+        "file": "Send any file as a document.",
+        "video": "Send a video (plays inline, with thumbnail and duration).",
+    }[kind]
     return cmd
 
 

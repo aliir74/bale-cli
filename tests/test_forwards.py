@@ -22,6 +22,7 @@ class Forwards(unittest.TestCase):
 
         class M:
             content, quoted_replied_to = data.content, data.replied_to
+
         self.assertEqual(_message_text(M), want)
 
     def test_forwarded_text(self):
