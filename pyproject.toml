@@ -18,3 +18,24 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["bale_user_cli"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = [
+    "error",
+    # aiobale's models still use this Pydantic option.
+    "ignore:`json_encoders` is deprecated:DeprecationWarning",
+]
+
+[tool.coverage.report]
+# Static-only imports are absent at runtime. No pragma overrides.
+exclude_lines = ['^if TYPE_CHECKING:$']
+partial_branches = []
