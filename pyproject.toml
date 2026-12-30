@@ -34,3 +34,8 @@ filterwarnings = [
     # aiobale's models still use this Pydantic option.
     "ignore:`json_encoders` is deprecated:DeprecationWarning",
 ]
+
+[tool.coverage.report]
+# Static-only imports are absent at runtime. No pragma overrides.
+exclude_lines = ['^if TYPE_CHECKING:$']
+partial_branches = []

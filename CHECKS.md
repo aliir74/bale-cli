@@ -8,3 +8,5 @@ Python is pinned in `.python-version` and packages in `uv.lock`. Tests run offli
 - ty checks static types. Warnings fail. Neither tool measures a type coverage percentage; `dict[str, Any]` is still used for decoded protobuf.
 - Pytest requires 100% line and branch coverage across `bale_user_cli`, with no exclusions. Warnings fail, except one known Pydantic deprecation raised by aiobale.
 - The final step builds a wheel in a temporary folder without publishing.
+
+Coverage counts runtime code. The import block guarded by TYPE_CHECKING only runs in static analysis.
